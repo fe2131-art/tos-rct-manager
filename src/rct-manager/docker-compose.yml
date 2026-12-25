@@ -1,0 +1,170 @@
+# ============================================================
+# RCT Manager 1.2.2 for TOS 7 (#1079)
+# - Upstream: https://github.com/Gill-Bates/rct-manager
+#   (MIT, see upstream-LICENSE.txt; gh API agrees, LICENSE
+#   text itself settles it: 1,067 B, sha256
+#   981533d49591ffc0d9c21a511d01e5c5d1fa8f9807777afdea05511c426e6265).
+#   Image definition is the upstream repo itself (docker/
+#   Dockerfile + docker/entrypoint.sh + docker/compose.yaml,
+#   v1.2.2 tag; the upstream release workflow
+#   .github/workflows/release.yml pushes the image to Docker
+#   Hub giiibates/rct-manager on every version tag,
+#   linux/amd64 + linux/arm64, with Trivy + SBOM +
+#   provenance attestation -- this is the official image,
+#   not a third-party mirror).
+# - Image: giiibates/rct-manager:1.2.2 on Docker Hub.
+#   Measured via the Hub + registry APIs on 2026-12-24:
+#   amd64 65,540,827 B
+#   sha256:2c3100680c5591d58a29019dfb352e4e7b14572b14cf4ca9a0c03fc4a98df5a9,
+#   arm64 65,691,569 B
+#   sha256:a930b37c0f66f52b51227b3e5ba1723d74923e8f44a223ef314874a0fc5eb0eb;
+#   manifest index sha256:4ed879f1ec2001a2bdf53683000b0870b9ade889424aaa15ddbc05f26bf8def4.
+#   The version tag 1.2.2 is pinned; latest is prohibited.
+#   The latest GitHub release is v1.2.2 (2026-11-09), so there
+#   is no DRIFT. The repo's last push (2026-12-23) is newer
+#   than the release but carries no newer release tag.
+# - License: MIT.
+# - Single container, one published port: Web UI / REST API on
+#   8000 inside, 19694 on the NAS (the x-app-meta web port).
+#   Plain HTTP, no TLS. State lives only in /app/data
+#   (rct.db + rct-dispatch.db, both Fernet-encrypted with
+#   HMAC_SECRET, plus the generated settings.env holding
+#   that secret -- see below).
+# - Non-root: the image creates user rctapi (uid/gid 10001)
+#   and the stock entrypoint drops to it with gosu when
+#   started as root. THIS PACKAGE STARTS NON-ROOT DIRECTLY:
+#   user "10001:10001" + the stock entrypoint. The entrypoint
+#   (docker/entrypoint.sh, v1.2.2 original) gates on the real
+#   UID only: as root it runs bootstrap_as_root (recursive
+#   chown of /app/data, then chmod 0700, then gosu); as
+#   non-root it only checks that /app/data exists and is
+#   writable, then execs the server directly -- no chown,
+#   no setuid, no capability is needed on that path. So the
+#   upstream compose's cap_add (CHOWN/SETUID/SETGID) is
+#   NOT needed here: those caps exist only for the root
+#   bootstrap branch, which this package never enters.
+#   cap_add is not declared (TOS forbids it) and no
+#   privilege is requested. The D18 residual risk is the
+#   first-start /app/data writability check: if the TOS
+#   appdata dir is root-owned, the stock entrypoint fails
+#   closed (exit 1, "not writable by the server user").
+#   The package relies on the TOS installer's chown (Loki
+#   #107 precedent). Boot-check Phase C measures exactly
+#   this mode. See research/terramaster-apps-1079.md
+#   section 4.
+# - HMAC_SECRET bridge (upstream-supported, no wrapper):
+#   the app needs a stable HMAC_SECRET (min 32 chars) to
+#   encrypt rct.db. Upstream docs say Docker requires it
+#   up front because the image is read-only (/app is
+#   chmod a-w, so the default /app/settings.env cannot be
+#   created). The app's own --env-file option (app/__main__.py,
+#   v1.2.2: _ensure_hmac_secret generates a random secret
+#   and appends it to the env file when absent, failing
+#   closed only when the file is not writable) lets the
+#   package point the secret file into the writable data
+#   volume: command ["serve", "--env-file",
+#   "/app/data/settings.env"]. First start generates the
+#   secret into /app/data/settings.env (0600); restarts
+#   reuse it. NO literal secret is written in this file
+#   (F10). The stock entrypoint passes "serve" and the
+#   --env-file option through to `python /app/run.py`
+#   unchanged.
+# - Auth (S4): GUI login is required by default. First
+#   start generates a one-time admin password (8 chars)
+#   printed in the FIRST START block of the container log;
+#   the first login forces a password change, and until it
+#   is changed the service is idle (HTTP server + GUI
+#   reachable, reads/heartbeat/export paused). There is NO
+#   fixed default password. Business API calls need a
+#   Bearer PAT (created by the admin in the GUI); /health
+#   is token-free. Auth can be disabled in the GUI only as
+#   an explicit operator opt-out (not the default). The
+#   one-time password lives in the container log, so the
+#   reviewer must read the log to sign in -- disclosed in
+#   all 26 langs and in Remarks.
+# - Hardware (the gating question): the app is a REST
+#   gateway for RCT Power inverters (TCP port 8899). It
+#   STARTS and serves its admin GUI with no inverter
+#   configured (Overview shows an empty inverter list,
+#   values read n/a, /health 200, readiness ready with an
+#   empty device list), but every live reading, control
+#   and Energy Manager function needs a real RCT inverter
+#   on the LAN. The review lab has no inverter, so it can
+#   verify install/start/health/login only -- disclosed
+#   in all 26 langs and in Remarks. See
+#   research/terramaster-apps-1079.md section 3 for the
+#   start-vs-function split and the judgment.
+# - Telemetry (C8): none by default. No analytics, no
+#   update check, no phone-home in the v1.2.2 source. The
+#   Energy Manager's external fetches are all opt-in and
+#   off by default: spot prices (Energy-Charts) only after
+#   the operator picks a bidding zone, solar forecast
+#   (Open-Meteo) only after the operator enables and
+#   configures it, geocoding (Photon, default, or
+#   Open-Meteo) only when the operator types a location.
+#   InfluxDB 2 / QuestDB push export sends nothing until
+#   the operator configures a target database (DB_TYPE
+#   unset, metrics_export_enabled False by default). The
+#   Prometheus /metrics endpoint is OFF on a fresh
+#   install (app/config.py: enable_metrics_endpoint False;
+#   /metrics answers 404 until the operator opts in --
+#   note the environment.md table claims a true default,
+#   the code + its comment win). Update check is manual
+#   only (admin-triggered GET /admin/api/check-updates
+#   to api.github.com, 1h cache); there is no automatic
+#   update check, telemetry or analytics. The only
+#   network peer the app contacts without user action is
+#   the inverter(s) the operator adds (TCP 8899 on the
+#   LAN).
+# - read_only is NOT set (upstream compose sets it, but
+#   the TOS package does not need it; the app writes only
+#   under /app/data). No /tmp tmpfs is declared either.
+# - Healthcheck: the image ships a HEALTHCHECK (python
+#   -c urllib probing its own /health on the container
+#   address, 30s/5s/20s/3 retries). The compose
+#   healthcheck repeats the same probe with the same
+#   values. The image has no curl/wget, but the python
+#   one-liner IS the probe tool, so no exemption is
+#   needed. /health is token-free and returns
+#   {"status": "ok"} while the server runs.
+# ============================================================
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: giiibates/rct-manager:1.2.2
+    container_name: __APP_ID__
+    restart: unless-stopped
+    user: "10001:10001"
+    # Stock entrypoint (/entrypoint.sh) + stock CMD, with the
+    # app's own --env-file option pointing the generated
+    # HMAC_SECRET at the writable data volume (see header).
+    # The entrypoint passes serve + options through to
+    # `python /app/run.py` unchanged.
+    command: ["serve", "--env-file", "/app/data/settings.env"]
+    environment:
+      - TZ=UTC
+      - BIND_ADDRESS=0.0.0.0
+      - BIND_PORT=8000
+      - ALLOW_NON_LOOPBACK_BIND=true
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/app/data
+    ports:
+      - "19694:8000"
+    # Healthcheck: same probe as the image's built-in
+    # HEALTHCHECK (python urllib calling /health on the
+    # container address, 30s/5s/20s/3 retries). /health is
+    # token-free and returns {"status": "ok"} while the
+    # server runs. No exemption is needed: the python
+    # one-liner itself is the probe tool.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,socket,urllib.request as u; u.urlopen('http://%s:%s/health' % (socket.gethostbyname(socket.gethostname()), os.environ.get('BIND_PORT', '8000')), timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 19694
+    protocol: http
