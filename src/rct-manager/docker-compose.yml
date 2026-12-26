@@ -1,40 +1,48 @@
 # ============================================================
-# RCT Manager 1.2.2 for TOS 7 (#1079)
+# RCT Manager 1.3.0 for TOS 7 (#1079) -- 1.2.2 re-prep (see research/terramaster-apps-1079.md section 15)
 # - Upstream: https://github.com/Gill-Bates/rct-manager
-#   (MIT, see upstream-LICENSE.txt; gh API agrees, LICENSE
-#   text itself settles it: 1,067 B, sha256
-#   981533d49591ffc0d9c21a511d01e5c5d1fa8f9807777afdea05511c426e6265).
+#   (MPL-2.0, see upstream-LICENSE.txt; gh API agrees, LICENSE
+#   text itself settles it: 16,726 B, sha256
+#   3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04).
+#   1.2.2 was MIT; upstream relicensed to MPL-2.0 in 1.3.0.
 #   Image definition is the upstream repo itself (docker/
-#   Dockerfile + docker/entrypoint.sh + docker/compose.yaml,
-#   v1.2.2 tag; the upstream release workflow
+#   Dockerfile + docker/entrypoint.sh + docker/docker-compose.yaml,
+#   v1.3.0 tag; the upstream release workflow
 #   .github/workflows/release.yml pushes the image to Docker
 #   Hub giiibates/rct-manager on every version tag,
 #   linux/amd64 + linux/arm64, with Trivy + SBOM +
 #   provenance attestation -- this is the official image,
 #   not a third-party mirror).
-# - Image: giiibates/rct-manager:1.2.2 on Docker Hub.
-#   Measured via the Hub + registry APIs on 2026-12-24:
-#   amd64 65,540,827 B
-#   sha256:2c3100680c5591d58a29019dfb352e4e7b14572b14cf4ca9a0c03fc4a98df5a9,
-#   arm64 65,691,569 B
-#   sha256:a930b37c0f66f52b51227b3e5ba1723d74923e8f44a223ef314874a0fc5eb0eb;
-#   manifest index sha256:4ed879f1ec2001a2bdf53683000b0870b9ade889424aaa15ddbc05f26bf8def4.
-#   The version tag 1.2.2 is pinned; latest is prohibited.
-#   The latest GitHub release is v1.2.2 (2026-11-09), so there
-#   is no DRIFT. The repo's last push (2026-12-23) is newer
-#   than the release but carries no newer release tag.
-# - License: MIT.
+# - Image: giiibates/rct-manager:1.3.0 on Docker Hub.
+#   Measured via the Hub + registry APIs on 2026-12-27:
+#   amd64 78,516,521 B
+#   sha256:14268276839096282465c8802a25edcff0bd505f2621dbc6a40f0e7bcd11154a,
+#   arm64 78,684,996 B
+#   sha256:51b85273e999fda37025ff1d6fa16b95890c73de521c7406b2de62d3d1ca3248;
+#   manifest index sha256:15a7791771de4cdcaffcc89cebddb58ca4dd6ad682655e7f4a9d741ae8b79805.
+#   The version tag 1.3.0 is pinned; latest is prohibited.
+#   The latest GitHub release is v1.3.0 (2026-12-25), so there
+#   is no DRIFT. The 1.2.2 Hub tag was deleted when 1.3.0 was
+#   published; this package is the 1.3.0 re-prep of the
+#   published 1.2.2 package (fe2131-art/tos-rct-manager,
+#   release 1.2.2). Host port 19694 is unchanged.
+# - License: MPL-2.0 (relicensed from MIT in 1.3.0; OSI-approved,
+#   no commercial carve-out; file-level copyleft only -- the
+#   package ships the unmodified image, so no extra duty).
 # - Single container, one published port: Web UI / REST API on
 #   8000 inside, 19694 on the NAS (the x-app-meta web port).
 #   Plain HTTP, no TLS. State lives only in /app/data
 #   (rct.db + rct-dispatch.db, both Fernet-encrypted with
 #   HMAC_SECRET, plus the generated settings.env holding
-#   that secret -- see below).
+#   that secret -- see below; metrics-internal.db and
+#   metrics-buffer/ appear under /app/data only after the
+#   operator enables recording/export, both off by default).
 # - Non-root: the image creates user rctapi (uid/gid 10001)
 #   and the stock entrypoint drops to it with gosu when
 #   started as root. THIS PACKAGE STARTS NON-ROOT DIRECTLY:
 #   user "10001:10001" + the stock entrypoint. The entrypoint
-#   (docker/entrypoint.sh, v1.2.2 original) gates on the real
+#   (docker/entrypoint.sh, v1.3.0 original -- the only diff
+#   from v1.2.2 is an SPDX comment line) gates on the real
 #   UID only: as root it runs bootstrap_as_root (recursive
 #   chown of /app/data, then chmod 0700, then gosu); as
 #   non-root it only checks that /app/data exists and is
@@ -58,7 +66,7 @@
 #   up front because the image is read-only (/app is
 #   chmod a-w, so the default /app/settings.env cannot be
 #   created). The app's own --env-file option (app/__main__.py,
-#   v1.2.2: _ensure_hmac_secret generates a random secret
+#   v1.3.0: _ensure_hmac_secret generates a random secret
 #   and appends it to the env file when absent, failing
 #   closed only when the file is not writable) lets the
 #   package point the secret file into the writable data
@@ -69,19 +77,24 @@
 #   (F10). The stock entrypoint passes "serve" and the
 #   --env-file option through to `python /app/run.py`
 #   unchanged.
-# - Auth (S4): GUI login is required by default. First
-#   start generates a one-time admin password (8 chars)
-#   printed in the FIRST START block of the container log;
-#   the first login forces a password change, and until it
-#   is changed the service is idle (HTTP server + GUI
-#   reachable, reads/heartbeat/export paused). There is NO
-#   fixed default password. Business API calls need a
-#   Bearer PAT (created by the admin in the GUI); /health
-#   is token-free. Auth can be disabled in the GUI only as
-#   an explicit operator opt-out (not the default). The
-#   one-time password lives in the container log, so the
-#   reviewer must read the log to sign in -- disclosed in
-#   all 26 langs and in Remarks.
+# - Auth (S4): GUI login is required by default. Until it
+#   is changed, EVERY start generates a replacement
+#   one-time admin password (8 chars) printed in the FIRST
+#   START block of the container log (v1.3.0 change: the
+#   password is regenerated on restart while unchanged;
+#   the previous one stops working); the first login
+#   forces a password change, and until it is changed the
+#   service is idle (HTTP server + GUI reachable,
+#   reads/heartbeat/export paused). After the change, the
+#   Enduser Agreement must be accepted before the admin
+#   API answers. There is NO fixed default password.
+#   Business API calls need a Bearer PAT (created by the
+#   admin in the GUI); /health is token-free. Auth can be
+#   disabled in the GUI only as an explicit operator
+#   opt-out (not the default). The one-time password lives
+#   in the container log, so the reviewer must read the
+#   log to sign in -- disclosed in all 26 langs and in
+#   Remarks.
 # - Hardware (the gating question): the app is a REST
 #   gateway for RCT Power inverters (TCP port 8899). It
 #   STARTS and serves its admin GUI with no inverter
@@ -95,7 +108,7 @@
 #   research/terramaster-apps-1079.md section 3 for the
 #   start-vs-function split and the judgment.
 # - Telemetry (C8): none by default. No analytics, no
-#   update check, no phone-home in the v1.2.2 source. The
+#   update check, no phone-home in the v1.3.0 source. The
 #   Energy Manager's external fetches are all opt-in and
 #   off by default: spot prices (Energy-Charts) only after
 #   the operator picks a bidding zone, solar forecast
@@ -103,13 +116,17 @@
 #   configures it, geocoding (Photon, default, or
 #   Open-Meteo) only when the operator types a location.
 #   InfluxDB 2 / QuestDB push export sends nothing until
-#   the operator configures a target database (DB_TYPE
-#   unset, metrics_export_enabled False by default). The
-#   Prometheus /metrics endpoint is OFF on a fresh
-#   install (app/config.py: enable_metrics_endpoint False;
-#   /metrics answers 404 until the operator opts in --
-#   note the environment.md table claims a true default,
-#   the code + its comment win). Update check is manual
+#   the operator configures a target database. Local
+#   metrics history (Internal TSDB, metrics-internal.db)
+#   is the default storage choice in 1.3.0, but recording
+#   stays OFF until the operator enables it (DB_TYPE
+#   internal, metrics_export_enabled False by default;
+#   retention 7 days). The Prometheus /metrics endpoint
+#   is OFF on a fresh install (app/core/config.py:
+#   enable_metrics_endpoint False; /metrics answers 404
+#   until the operator opts in -- the 1.2.2 docs/code
+#   contradiction is resolved: environment.md now also
+#   says false). Update check is manual
 #   only (admin-triggered GET /admin/api/check-updates
 #   to api.github.com, 1h cache); there is no automatic
 #   update check, telemetry or analytics. The only
@@ -132,7 +149,7 @@ version: "3.8"
 
 services:
   __APP_ID__:
-    image: giiibates/rct-manager:1.2.2
+    image: giiibates/rct-manager:1.3.0
     container_name: __APP_ID__
     restart: unless-stopped
     user: "10001:10001"
